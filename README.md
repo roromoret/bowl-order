@@ -17,3 +17,17 @@ Built with Next.js, TypeScript, Tailwind CSS, and Supabase.
 1. Install dependencies:
    ```bash
    npm install
+   ```
+
+2. Create a `.env.local` file at the root:
+   ```env
+   NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_publishable_key
+   ```
+
+3. Set up the `ingredients` and `orders` tables in Supabase (with the required RLS policies and grants for `anon` / `authenticated`).
+
+4. Run the dev server:
+   ```bash
+   npm run dev
+   ```
