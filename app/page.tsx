@@ -1,69 +1,178 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import { useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { CATEGORIES, Category, Ingredient } from '@/types';
+
+export default function HomePage() {
+  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [guestName, setGuestName] = useState('');
+  const [notes, setNotes] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    async function loadIngredients() {
+      const { data, error } = await supabase
+        .from('ingredients')
+        .select('*')
+        .eq('is_active', true)
+        .order('name');
+
+
+      if (!error && data) setIngredients(data);
+      setLoading(false);
+    }
+    loadIngredients();
+  }, []);
+
+  const toggleIngredient = (ing: Ingredient, max: number) => {
+    const isSelected = selectedIds.includes(ing.id);
+
+    if (isSelected) {
+      setSelectedIds(selectedIds.filter((id) => id !== ing.id));
+      return;
+    }
+
+    // Si max === 1, on remplace directement le choix précédent de cette catégorie
+    if (max === 1) {
+      const sameCategoryIds = ingredients
+        .filter((i) => i.category === ing.category)
+        .map((i) => i.id);
+      const filtered = selectedIds.filter((id) => !sameCategoryIds.includes(id));
+      setSelectedIds([...filtered, ing.id]);
+      return;
+    }
+
+    const currentCount = ingredients.filter(
+      (i) => i.category === ing.category && selectedIds.includes(i.id)
+    ).length;
+
+    if (currentCount >= max) return;
+    setSelectedIds([...selectedIds, ing.id]);
+  };
+
+  const countInCategory = (cat: Category) =>
+    ingredients.filter((i) => i.category === cat && selectedIds.includes(i.id)).length;
+
+  const formatName = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return '';
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMessage('');
+
+    if (!guestName.trim()) {
+      setMessage('Merci d’indiquer ton prénom.');
+      return;
+    }
+
+    for (const cat of CATEGORIES) {
+      const count = countInCategory(cat.key);
+      if (count < cat.min) {
+        setMessage(`Choisis au moins ${cat.min} option(s) dans "${cat.label}".`);
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    const { error } = await supabase.from('orders').insert({
+      guest_name: formatName(guestName),
+      items: selectedIds,
+      notes: notes.trim(),
+    });
+    setSubmitting(false);
+
+    if (error) {
+      setMessage('Erreur lors de l’envoi : ' + error.message);
+    } else {
+      setMessage('Commande enregistrée ! Merci.');
+      setGuestName('');
+      setNotes('');
+      setSelectedIds([]);
+    }
+  };
+
+  if (loading) return <main className="p-8">Chargement du menu...</main>;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="max-w-xl mx-auto p-8 space-y-6">
+      <h1 className="text-2xl font-bold">Compose ton Pokebowl</h1>
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <div>
+          <label className="block font-medium mb-1">Ton prénom *</label>
+          <input
+            type="text"
+            value={guestName}
+            onChange={(e) => setGuestName(e.target.value)}
+            placeholder="Ex: Lucas"
+            className="border px-3 py-2 w-full rounded"
+          />
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        {CATEGORIES.map((cat) => {
+          const items = ingredients.filter((i) => i.category === cat.key);
+          const count = countInCategory(cat.key);
+
+          return (
+            <section key={cat.key} className="space-y-2 border-t pt-4">
+              <div className="flex justify-between">
+                <h2 className="font-semibold">{cat.label}</h2>
+                <span className="text-sm text-gray-500">
+                  {count} / {cat.max} {cat.min > 0 ? `(min ${cat.min})` : ''}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {items.map((ing) => {
+                  const selected = selectedIds.includes(ing.id);
+                  return (
+                    <button
+                      type="button"
+                      key={ing.id}
+                      onClick={() => toggleIngredient(ing, cat.max)}
+                      className={`border px-3 py-1 rounded ${
+                        selected ? 'bg-black text-white' : 'bg-white text-black'
+                      }`}
+                    >
+                      {ing.name}
+                    </button>
+                  );
+                })}
+                {items.length === 0 && (
+                  <p className="text-sm text-gray-400">Aucun ingrédient disponible.</p>
+                )}
+              </div>
+            </section>
+          );
+        })}
+
+        <div>
+          <label className="block font-medium mb-1">Allergies / notes</label>
+          <textarea
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Optionnel"
+            className="border px-3 py-2 w-full rounded"
+          />
         </div>
-      </main>
-    </div>
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="border px-4 py-2 rounded font-semibold bg-black text-white disabled:opacity-50"
+        >
+          {submitting ? 'Envoi...' : 'Valider mon bowl'}
+        </button>
+
+        {message && <p className="font-medium">{message}</p>}
+      </form>
+    </main>
   );
 }
