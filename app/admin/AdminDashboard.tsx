@@ -1,24 +1,48 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { CATEGORIES, Category, Ingredient, Order } from '@/types';
 
 type Tab = 'courses' | 'commandes' | 'menu';
 
+function normalizeName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function formatTotal(total: number, unit: string, marginPercent: number): string {
+  const withMargin = total * (1 + marginPercent / 100);
+  if (normalizeName(unit).startsWith('piece')) {
+    return `${Math.ceil(withMargin)} ${unit}`;
+  }
+  const rounded = Math.round(withMargin * 10) / 10;
+  return `${rounded} ${unit}`;
+}
+
 export default function AdminDashboard() {
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>('courses');
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [ordersOpen, setOrdersOpen] = useState(true);
   const [loading, setLoading] = useState(true);
 
-  // Édition d'un ingrédient existant
+  const [marginPercent, setMarginPercent] = useState<number>(0);
+  const [copied, setCopied] = useState(false);
+  const [servedOrderIds, setServedOrderIds] = useState<string[]>([]);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editPortion, setEditPortion] = useState('');
   const [editUnit, setEditUnit] = useState('');
 
-  // Formulaire nouvel ingrédient
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState<Category>('topping');
   const [newPortion, setNewPortion] = useState('50');
@@ -26,13 +50,17 @@ export default function AdminDashboard() {
 
   const fetchAll = async () => {
     setLoading(true);
-    const [ingRes, ordRes] = await Promise.all([
+    const [ingRes, ordRes, setRes] = await Promise.all([
       supabase.from('ingredients').select('*').order('category').order('name'),
       supabase.from('orders').select('*').order('created_at', { ascending: false }),
+      supabase.from('settings').select('orders_open').eq('id', 1).maybeSingle(),
     ]);
 
     if (ingRes.data) setIngredients(ingRes.data);
     if (ordRes.data) setOrders(ordRes.data);
+    if (setRes.data !== null && setRes.data !== undefined) {
+      setOrdersOpen(setRes.data.orders_open);
+    }
     setLoading(false);
   };
 
@@ -40,14 +68,38 @@ export default function AdminDashboard() {
     fetchAll();
   }, []);
 
-  // --- Actions Commandes ---
+  const handleLogout = async () => {
+    await fetch('/api/admin-auth', { method: 'DELETE' });
+    router.refresh();
+  };
+
+  const toggleOrdersOpen = async () => {
+    const nextValue = !ordersOpen;
+    const { error } = await supabase
+      .from('settings')
+      .update({ orders_open: nextValue })
+      .eq('id', 1);
+
+    if (!error) {
+      setOrdersOpen(nextValue);
+    }
+  };
+
   const deleteOrder = async (id: string) => {
     if (!confirm('Supprimer cette commande ?')) return;
     const { error } = await supabase.from('orders').delete().eq('id', id);
-    if (!error) setOrders(orders.filter((o) => o.id !== id));
+    if (!error) {
+      setOrders(orders.filter((o) => o.id !== id));
+      setServedOrderIds(servedOrderIds.filter((sId) => sId !== id));
+    }
   };
 
-  // --- Actions Ingrédients ---
+  const toggleServed = (id: string) => {
+    setServedOrderIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
   const addIngredient = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newPortion) return;
@@ -111,12 +163,19 @@ export default function AdminDashboard() {
   };
 
   const deleteIngredient = async (id: string) => {
+    const usedInOrdersCount = orders.filter((order) => order.items.includes(id)).length;
+    if (usedInOrdersCount > 0) {
+      alert(
+        `Impossible de supprimer cet ingrédient : il est présent dans ${usedInOrdersCount} commande(s). Utilise "Masquer" à la place.`
+      );
+      return;
+    }
+
     if (!confirm('Supprimer définitivement cet ingrédient ?')) return;
     const { error } = await supabase.from('ingredients').delete().eq('id', id);
     if (!error) setIngredients(ingredients.filter((i) => i.id !== id));
   };
 
-  // --- Calcul Liste de courses ---
   const ingMap = new Map(ingredients.map((i) => [i.id, i]));
   const shoppingList = new Map<string, { ing: Ingredient; count: number; total: number }>();
 
@@ -134,24 +193,33 @@ export default function AdminDashboard() {
     });
   });
 
-  // Normalisation pour repérer les doublons même sur les anciennes commandes de test
-  const normalizeName = (name: string) => name.trim().toLowerCase();
+  const shoppingItems = Array.from(shoppingList.values()).sort((a, b) =>
+    a.ing.category.localeCompare(b.ing.category) || a.ing.name.localeCompare(b.ing.name)
+  );
 
-  // Compte combien de fois chaque prénom apparaît
+  const handleCopyShoppingList = async () => {
+    const lines = shoppingItems.map(
+      ({ ing, count, total }) =>
+        `- [ ] ${ing.name} : ${formatTotal(total, ing.unit, marginPercent)} (${count} bowl${count > 1 ? 's' : ''})`
+    );
+    const header = `Liste de courses Pokebowl (marge +${marginPercent}%)\n`;
+    await navigator.clipboard.writeText(header + lines.join('\n'));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
   const nameCounts = new Map<string, number>();
   orders.forEach((order) => {
     const key = normalizeName(order.guest_name);
     nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
   });
 
-  // Tri : par prénom (A → Z), puis par date décroissante (la plus récente en premier)
   const sortedOrders = [...orders].sort((a, b) => {
     const nameDiff = normalizeName(a.guest_name).localeCompare(normalizeName(b.guest_name));
     if (nameDiff !== 0) return nameDiff;
     return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
   });
 
-  // Formatage propre de la date (ex: 24/12/2026 14:43)
   const formatDate = (iso: string) =>
     new Date(iso).toLocaleString('fr-FR', {
       day: '2-digit',
@@ -165,12 +233,37 @@ export default function AdminDashboard() {
 
   return (
     <main className="max-w-3xl mx-auto p-8 space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Admin Bowl Order</h1>
-        <span className="text-sm">{orders.length} commande(s)</span>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Admin Bowl Order</h1>
+          <span className="text-sm text-gray-500">
+            {orders.length} commande(s) — {servedOrderIds.length} servie(s)
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/" className="border px-3 py-1.5 text-sm rounded">
+            ← Accueil
+          </Link>
+          <button
+            onClick={toggleOrdersOpen}
+            className={`border px-3 py-1.5 text-sm rounded font-medium ${
+              ordersOpen
+                ? 'border-green-500 text-green-400'
+                : 'border-red-500 text-red-400'
+            }`}
+          >
+            {ordersOpen ? 'Commandes ouvertes' : 'Commandes fermées'}
+          </button>
+          <button
+            onClick={handleLogout}
+            className="border px-3 py-1.5 text-sm rounded"
+          >
+            Déconnexion
+          </button>
+        </div>
       </div>
 
-      {/* Navigation onglets */}
       <div className="flex gap-2 border-b pb-2">
         {(['courses', 'commandes', 'menu'] as Tab[]).map((t) => (
           <button
@@ -185,11 +278,40 @@ export default function AdminDashboard() {
         ))}
       </div>
 
-      {/* ONGLET 1 : LISTE DE COURSES */}
       {tab === 'courses' && (
         <section className="space-y-4">
-          <h2 className="text-lg font-semibold">Liste totale des courses</h2>
-          {shoppingList.size === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">Liste totale des courses</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex border rounded overflow-hidden text-sm">
+                {[0, 10, 20].map((pct) => (
+                  <button
+                    key={pct}
+                    onClick={() => setMarginPercent(pct)}
+                    className={`px-2.5 py-1 ${
+                      marginPercent === pct ? 'bg-black text-white' : ''
+                    }`}
+                  >
+                    +{pct}%
+                  </button>
+                ))}
+              </div>
+
+              <button
+                onClick={handleCopyShoppingList}
+                disabled={shoppingItems.length === 0}
+                className="border px-3 py-1 text-sm rounded disabled:opacity-50"
+              >
+                {copied ? 'Copié !' : 'Copier la liste'}
+              </button>
+            </div>
+          </div>
+
+          <p className="text-xs text-gray-500">
+            Rappel : pense à saisir les portions en poids brut / cru si tu achètes sec (ex: ~60 g de riz cru ≈ 150 g cuit).
+          </p>
+
+          {shoppingItems.length === 0 ? (
             <p className="text-gray-500">Aucune commande pour l’instant.</p>
           ) : (
             <table className="w-full border-collapse border text-left">
@@ -198,17 +320,17 @@ export default function AdminDashboard() {
                   <th className="p-2 border">Ingrédient</th>
                   <th className="p-2 border">Catégorie</th>
                   <th className="p-2 border">Nb bowls</th>
-                  <th className="p-2 border">Total</th>
+                  <th className="p-2 border">Total (+{marginPercent}%)</th>
                 </tr>
               </thead>
               <tbody>
-                {Array.from(shoppingList.values()).map(({ ing, count, total }) => (
+                {shoppingItems.map(({ ing, count, total }) => (
                   <tr key={ing.id} className="border-b">
                     <td className="p-2 border">{ing.name}</td>
                     <td className="p-2 border">{ing.category}</td>
                     <td className="p-2 border">{count}</td>
                     <td className="p-2 border font-semibold">
-                      {total} {ing.unit}
+                      {formatTotal(total, ing.unit, marginPercent)}
                     </td>
                   </tr>
                 ))}
@@ -218,7 +340,6 @@ export default function AdminDashboard() {
         </section>
       )}
 
-      {/* ONGLET 2 : COMMANDES / RECETTES */}
       {tab === 'commandes' && (
         <section className="space-y-4">
           <h2 className="text-lg font-semibold">Recettes par invité</h2>
@@ -227,25 +348,39 @@ export default function AdminDashboard() {
           ) : (
             sortedOrders.map((order) => {
               const isDuplicate = (nameCounts.get(normalizeName(order.guest_name)) || 0) > 1;
+              const isServed = servedOrderIds.includes(order.id);
 
               return (
                 <div
                   key={order.id}
                   className={`border p-4 rounded space-y-2 ${
                     isDuplicate ? 'border-red-500 bg-red-950/20' : ''
-                  }`}
+                  } ${isServed ? 'opacity-60' : ''}`}
                 >
                   <div className="flex justify-between items-start gap-2">
-                    <div>
-                      <h3 className={`font-bold ${isDuplicate ? 'text-red-400' : ''}`}>
-                        {order.guest_name}
-                        {isDuplicate && (
-                          <span className="ml-2 text-xs font-normal border border-red-500 px-1.5 py-0.5 rounded">
-                            Doublon
-                          </span>
-                        )}
-                      </h3>
-                      <p className="text-xs text-gray-500">{formatDate(order.created_at)}</p>
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={isServed}
+                        onChange={() => toggleServed(order.id)}
+                        className="mt-1.5 h-4 w-4"
+                        aria-label={`Marquer ${order.guest_name} comme fait`}
+                      />
+                      <div>
+                        <h3
+                          className={`font-bold ${isDuplicate ? 'text-red-400' : ''} ${
+                            isServed ? 'line-through' : ''
+                          }`}
+                        >
+                          {order.guest_name}
+                          {isDuplicate && (
+                            <span className="ml-2 text-xs font-normal border border-red-500 px-1.5 py-0.5 rounded no-underline inline-block">
+                              Doublon
+                            </span>
+                          )}
+                        </h3>
+                        <p className="text-xs text-gray-500">{formatDate(order.created_at)}</p>
+                      </div>
                     </div>
 
                     <button
@@ -256,7 +391,7 @@ export default function AdminDashboard() {
                     </button>
                   </div>
 
-                  <ul className="text-sm space-y-1">
+                  <ul className="text-sm space-y-1 pl-7">
                     {CATEGORIES.map((cat) => {
                       const chosen = order.items
                         .map((id) => ingMap.get(id))
@@ -273,7 +408,7 @@ export default function AdminDashboard() {
                   </ul>
 
                   {order.notes && (
-                    <p className="text-sm italic text-gray-600">Note : {order.notes}</p>
+                    <p className="text-sm italic text-gray-600 pl-7">Note : {order.notes}</p>
                   )}
                 </div>
               );
@@ -282,7 +417,6 @@ export default function AdminDashboard() {
         </section>
       )}
 
-      {/* ONGLET 3 : GESTION DU MENU */}
       {tab === 'menu' && (
         <section className="space-y-6">
           <form onSubmit={addIngredient} className="border p-4 rounded space-y-3">

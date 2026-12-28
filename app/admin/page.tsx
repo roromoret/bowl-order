@@ -2,10 +2,13 @@ import { Suspense } from 'react';
 import { cookies } from 'next/headers';
 import AdminDashboard from './AdminDashboard';
 import LoginForm from './LoginForm';
+import { getAdminToken } from '@/lib/auth';
 
 async function AdminAuthGate() {
   const cookieStore = await cookies();
-  const isAuthenticated = cookieStore.get('admin_auth')?.value === 'authenticated';
+  const isAuthenticated =
+    Boolean(process.env.ADMIN_PASSWORD) &&
+    cookieStore.get('admin_auth')?.value === getAdminToken();
 
   if (!isAuthenticated) {
     return <LoginForm />;

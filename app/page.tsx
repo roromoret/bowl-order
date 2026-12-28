@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { CATEGORIES, Category, Ingredient } from '@/types';
 
@@ -21,9 +22,18 @@ function setCookie(name: string, value: string, days = 30) {
 }
 
 function formatName(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return '';
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map((word) =>
+      word
+        .split('-')
+        .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1) : ''))
+        .join('-')
+    )
+    .join(' ');
 }
 
 export default function HomePage() {
@@ -31,6 +41,7 @@ export default function HomePage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [guestName, setGuestName] = useState('');
   const [notes, setNotes] = useState('');
+  const [ordersOpen, setOrdersOpen] = useState(true);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -45,20 +56,22 @@ export default function HomePage() {
       setGuestName(savedName);
     }
 
-    async function loadIngredients() {
-      const { data, error } = await supabase
-        .from('ingredients')
-        .select('*')
-        .eq('is_active', true)
-        .order('name');
+    async function loadData() {
+      const [ingRes, setRes] = await Promise.all([
+        supabase.from('ingredients').select('*').eq('is_active', true).order('name'),
+        supabase.from('settings').select('orders_open').eq('id', 1).maybeSingle(),
+      ]);
 
-      if (!error && data) {
-        setIngredients(data);
+      if (!ingRes.error && ingRes.data) {
+        setIngredients(ingRes.data);
+      }
+      if (!setRes.error && setRes.data !== null) {
+        setOrdersOpen(setRes.data.orders_open);
       }
       setLoading(false);
     }
 
-    loadIngredients();
+    loadData();
   }, []);
 
   const availableCategories = useMemo(() => {
@@ -99,6 +112,11 @@ export default function HomePage() {
   const handleStartOrder = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+
+    if (!ordersOpen) {
+      setErrorMsg('Les commandes sont closes pour le moment.');
+      return;
+    }
 
     if (!hasAnyValidCategory) {
       setErrorMsg("Aucun ingrédient n'est disponible pour le moment.");
@@ -167,10 +185,38 @@ export default function HomePage() {
       return;
     }
 
+    setSubmitting(true);
+
+    const [freshSettings, freshIngredients] = await Promise.all([
+      supabase.from('settings').select('orders_open').eq('id', 1).maybeSingle(),
+      supabase.from('ingredients').select('*').eq('is_active', true).order('name'),
+    ]);
+
+    if (freshSettings.data && !freshSettings.data.orders_open) {
+      setOrdersOpen(false);
+      setSubmitting(false);
+      setStep(0);
+      setErrorMsg('Les commandes viennent d’être fermées.');
+      return;
+    }
+
+    const activeIds = new Set((freshIngredients.data || ingredients).map((i) => i.id));
+    const removedIds = selectedIds.filter((id) => !activeIds.has(id));
+    if (removedIds.length > 0 && freshIngredients.data) {
+      setIngredients(freshIngredients.data);
+      setSelectedIds(selectedIds.filter((id) => activeIds.has(id)));
+      setSubmitting(false);
+      setErrorMsg(
+        'Un ingrédient sélectionné n’est plus disponible. Il a été retiré de ton choix, merci de vérifier.'
+      );
+      return;
+    }
+
     for (let i = 0; i < availableCategories.length; i++) {
       const cat = availableCategories[i];
       const count = countInCategory(cat.key);
       if (count < cat.min) {
+        setSubmitting(false);
         setErrorMsg(`Choisis au moins ${cat.min} option(s) dans "${cat.label}".`);
         setEditingFromRecap(true);
         setStep(i + 1);
@@ -178,7 +224,6 @@ export default function HomePage() {
       }
     }
 
-    setSubmitting(true);
     const { error } = await supabase.from('orders').insert({
       guest_name: formatted,
       items: selectedIds,
@@ -207,7 +252,15 @@ export default function HomePage() {
   if (step === 0) {
     return (
       <main className="max-w-xl mx-auto p-8 space-y-6">
-        <h1 className="text-2xl font-bold">Compose ton Pokebowl</h1>
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-2xl font-bold">Compose ton Pokebowl</h1>
+          <Link
+            href="/admin"
+            className="text-sm border px-3 py-1 rounded text-gray-500 hover:text-white"
+          >
+            Admin
+          </Link>
+        </div>
 
         {submittedSuccess && (
           <div className="border border-green-500 bg-green-950/20 text-green-400 p-4 rounded space-y-1">
@@ -216,7 +269,13 @@ export default function HomePage() {
           </div>
         )}
 
-        {!hasAnyValidCategory && (
+        {!ordersOpen && (
+          <div className="border border-red-500 bg-red-950/20 text-red-400 p-4 rounded">
+            Les commandes sont closes pour le moment.
+          </div>
+        )}
+
+        {ordersOpen && !hasAnyValidCategory && (
           <div className="border border-yellow-500 bg-yellow-950/20 text-yellow-400 p-4 rounded">
             Aucune catégorie n’a d’ingrédient disponible pour le moment. La commande est désactivée.
           </div>
@@ -230,7 +289,8 @@ export default function HomePage() {
               value={guestName}
               onChange={(e) => setGuestName(e.target.value)}
               placeholder="Ex: Lucas"
-              className="border px-3 py-2 w-full rounded"
+              disabled={!ordersOpen}
+              className="border px-3 py-2 w-full rounded disabled:opacity-50"
             />
           </div>
 
@@ -238,7 +298,7 @@ export default function HomePage() {
 
           <button
             type="submit"
-            disabled={!hasAnyValidCategory}
+            disabled={!ordersOpen || !hasAnyValidCategory}
             className="border px-4 py-2 rounded font-semibold bg-black text-white disabled:opacity-50"
           >
             Passer commande

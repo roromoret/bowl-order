@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 export default function LoginForm() {
@@ -27,7 +28,9 @@ export default function LoginForm() {
 
   return (
     <main className="max-w-sm mx-auto p-8 space-y-4">
-      <h1 className="text-xl font-bold">Accès Admin</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-xl font-bold">Accès Admin</h1>
+      </div>
       <form onSubmit={handleLogin} className="space-y-3">
         <input
           type="password"
@@ -41,6 +44,11 @@ export default function LoginForm() {
         </button>
         {error && <p className="text-sm text-red-500">{error}</p>}
       </form>
+      <div className="pt-2 border-t text-center">
+        <Link href="/" className="text-sm underline text-gray-500 hover:text-white">
+          ← Retour à l’accueil
+        </Link>
+      </div>
     </main>
   );
 }
