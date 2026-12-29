@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
+import GarlandDecoration from '@/components/GarlandDecoration';
 import { CATEGORIES, Category, Ingredient } from '@/types';
 
 const COOKIE_NAME = 'bowl_guest_name';
@@ -305,298 +306,304 @@ export default function OrderFlow({ eventKey }: OrderFlowProps) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-caramel flex flex-col items-center px-4 pb-10">
-        <Header />
-        <main className="w-full max-w-lg bg-white rounded-3xl shadow-xl p-8 text-center text-muted">
-          Chargement du menu...
-        </main>
+      <div className="relative min-h-screen bg-caramel flex flex-col items-center px-4 pb-10 overflow-x-hidden">
+        <GarlandDecoration />
+        <div className="relative z-10 w-full flex flex-col items-center">
+          <Header />
+          <main className="w-full max-w-lg bg-white rounded-3xl shadow-xl p-8 text-center text-muted">
+            Chargement du menu...
+          </main>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-caramel flex flex-col items-center px-4 pb-10">
-      <Header />
+    <div className="relative min-h-screen bg-caramel flex flex-col items-center px-4 pb-10 overflow-x-hidden">
+      <GarlandDecoration />
+      <div className="relative z-10 w-full flex flex-col items-center">
+        <Header />
 
-      <main className="w-full max-w-lg bg-white rounded-3xl shadow-xl p-6 sm:p-8 space-y-6 text-ink">
-        {step === 0 && (
-          <>
-            <div className="text-center space-y-2">
-              <span className="inline-block bg-peach text-cocoa font-display font-bold text-lg px-4 py-1 rounded-xl">
-                À la carte
-              </span>
-              <p className="text-sm text-muted">
-                Compose ton bowl sur-mesure en quelques clics.
-              </p>
-            </div>
-
-            {submittedSuccess && (
-              <div className="bg-peach border border-caramel/30 text-cocoa p-4 rounded-2xl text-center space-y-1">
-                <p className="font-display font-bold text-base">
-                  Commande enregistrée ! Merci {guestName}.
-                </p>
-                <p className="text-sm">Tu peux repasser une autre commande si besoin.</p>
-              </div>
-            )}
-
-            {!ordersOpen && (
-              <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-2xl text-center text-sm font-medium">
-                Les commandes sont closes pour le moment.
-              </div>
-            )}
-
-            {ordersOpen && !hasAnyValidCategory && (
-              <div className="bg-peach border border-caramel/30 text-cocoa p-4 rounded-2xl text-center text-sm">
-                Aucune catégorie n’a d’ingrédient disponible pour le moment.
-              </div>
-            )}
-
-            <DotDivider />
-
-            <form onSubmit={handleStartOrder} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="block font-display font-semibold text-cocoa text-center">
-                  Ton prénom
-                </label>
-                <input
-                  type="text"
-                  value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
-                  placeholder="Ex: Lucas"
-                  spellCheck={false}
-                  autoCorrect="off"
-                  autoCapitalize="words"
-                  disabled={!ordersOpen}
-                  className="w-full rounded-2xl border-2 border-peach-dark bg-cream px-4 py-3 text-center text-base text-ink placeholder:text-muted/60 focus:border-caramel focus:outline-none disabled:opacity-50"
-                />
-              </div>
-
-              {errorMsg && (
-                <p className="text-sm text-red-600 text-center font-medium">{errorMsg}</p>
-              )}
-
-              <button
-                type="submit"
-                disabled={!ordersOpen || !hasAnyValidCategory}
-                className="w-full rounded-2xl bg-caramel hover:bg-caramel-dark text-white font-display font-bold text-lg py-3.5 transition shadow-md disabled:opacity-50"
-              >
-                Passer commande
-              </button>
-            </form>
-
-            <div className="rounded-2xl bg-cream border border-peach-dark px-4 py-3.5 text-center space-y-1">
-              <p className="font-display font-semibold text-cocoa text-sm">
-                Envie de changer ta commande ?
-              </p>
-              <p className="text-xs sm:text-sm text-muted leading-relaxed">
-                Refais simplement une commande avec <strong className="text-ink">exactement le même prénom</strong> (les majuscules ne sont pas prises en compte), et on gardera la plus récente.
-              </p>
-            </div>
-
-            <div className="pt-1 text-center">
-              <Link
-                href={adminHref}
-                className="inline-block text-xs text-muted hover:text-cocoa underline underline-offset-4"
-              >
-                Accès admin
-              </Link>
-            </div>
-          </>
-        )}
-
-        {step >= 1 && step <= availableCategories.length && (() => {
-          const currentCategory = availableCategories[step - 1];
-          const items = ingredients.filter((i) => i.category === currentCategory.key);
-          const count = countInCategory(currentCategory.key);
-          const progress = (step / availableCategories.length) * 100;
-
-          return (
+        <main className="w-full max-w-lg bg-white rounded-3xl shadow-xl p-6 sm:p-8 space-y-6 text-ink">
+          {step === 0 && (
             <>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs text-muted">
-                  <span>
-                    Étape {step} / {availableCategories.length}
-                  </span>
-                  <span className="font-medium text-cocoa">{formatName(guestName)}</span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-peach overflow-hidden">
-                  <div
-                    className="h-full bg-caramel rounded-full transition-all duration-300"
-                    style={{ width: `${progress}%` }}
-                  />
-                </div>
-              </div>
-
               <div className="text-center space-y-2">
-                <span className="inline-block bg-peach text-cocoa font-display font-bold text-xl px-5 py-1 rounded-xl">
-                  {currentCategory.label}
+                <span className="inline-block bg-peach text-cocoa font-display font-bold text-lg px-4 py-1 rounded-xl">
+                  À la carte
                 </span>
                 <p className="text-sm text-muted">
-                  {currentCategory.max === 1
-                    ? 'Choisis 1 option'
-                    : `Jusqu’à ${currentCategory.max} options`}
-                  {currentCategory.min > 0 ? ` (min ${currentCategory.min})` : ''}
-                  {' · '}
-                  <span className="font-semibold text-cocoa">
-                    {count} / {currentCategory.max}
-                  </span>
+                  Compose ton bowl sur-mesure en quelques clics.
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                {items.map((ing) => {
-                  const selected = selectedIds.includes(ing.id);
-                  const disabled =
-                    !selected && currentCategory.max > 1 && count >= currentCategory.max;
+              {submittedSuccess && (
+                <div className="bg-peach border border-caramel/30 text-cocoa p-4 rounded-2xl text-center space-y-1">
+                  <p className="font-display font-bold text-base">
+                    Commande enregistrée ! Merci {guestName}.
+                  </p>
+                  <p className="text-sm">Tu peux repasser une autre commande si besoin.</p>
+                </div>
+              )}
+
+              {!ordersOpen && (
+                <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-2xl text-center text-sm font-medium">
+                  Les commandes sont closes pour le moment.
+                </div>
+              )}
+
+              {ordersOpen && !hasAnyValidCategory && (
+                <div className="bg-peach border border-caramel/30 text-cocoa p-4 rounded-2xl text-center text-sm">
+                  Aucune catégorie n’a d’ingrédient disponible pour le moment.
+                </div>
+              )}
+
+              <DotDivider />
+
+              <form onSubmit={handleStartOrder} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block font-display font-semibold text-cocoa text-center">
+                    Ton prénom
+                  </label>
+                  <input
+                    type="text"
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    placeholder="Ex: Lucas"
+                    spellCheck={false}
+                    autoCorrect="off"
+                    autoCapitalize="words"
+                    disabled={!ordersOpen}
+                    className="w-full rounded-2xl border-2 border-peach-dark bg-cream px-4 py-3 text-center text-base text-ink placeholder:text-muted/60 focus:border-caramel focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+
+                {errorMsg && (
+                  <p className="text-sm text-red-600 text-center font-medium">{errorMsg}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={!ordersOpen || !hasAnyValidCategory}
+                  className="w-full rounded-2xl bg-caramel hover:bg-caramel-dark text-white font-display font-bold text-lg py-3.5 transition shadow-md disabled:opacity-50"
+                >
+                  Passer commande
+                </button>
+              </form>
+
+              <div className="rounded-2xl bg-cream border border-peach-dark px-4 py-3.5 text-center space-y-1">
+                <p className="font-display font-semibold text-cocoa text-sm">
+                  Envie de changer ta commande ?
+                </p>
+                <p className="text-xs sm:text-sm text-muted leading-relaxed">
+                  Refais simplement une commande avec <strong className="text-ink">exactement le même prénom</strong> (les majuscules ne sont pas prises en compte), et on gardera la plus récente.
+                </p>
+              </div>
+
+              <div className="pt-1 text-center">
+                <Link
+                  href={adminHref}
+                  className="inline-block text-xs text-muted hover:text-cocoa underline underline-offset-4"
+                >
+                  Accès admin
+                </Link>
+              </div>
+            </>
+          )}
+
+          {step >= 1 && step <= availableCategories.length && (() => {
+            const currentCategory = availableCategories[step - 1];
+            const items = ingredients.filter((i) => i.category === currentCategory.key);
+            const count = countInCategory(currentCategory.key);
+            const progress = (step / availableCategories.length) * 100;
+
+            return (
+              <>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs text-muted">
+                    <span>
+                      Étape {step} / {availableCategories.length}
+                    </span>
+                    <span className="font-medium text-cocoa">{formatName(guestName)}</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-peach overflow-hidden">
+                    <div
+                      className="h-full bg-caramel rounded-full transition-all duration-300"
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="text-center space-y-2">
+                  <span className="inline-block bg-peach text-cocoa font-display font-bold text-xl px-5 py-1 rounded-xl">
+                    {currentCategory.label}
+                  </span>
+                  <p className="text-sm text-muted">
+                    {currentCategory.max === 1
+                      ? 'Choisis 1 option'
+                      : `Jusqu’à ${currentCategory.max} options`}
+                    {currentCategory.min > 0 ? ` (min ${currentCategory.min})` : ''}
+                    {' · '}
+                    <span className="font-semibold text-cocoa">
+                      {count} / {currentCategory.max}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  {items.map((ing) => {
+                    const selected = selectedIds.includes(ing.id);
+                    const disabled =
+                      !selected && currentCategory.max > 1 && count >= currentCategory.max;
+
+                    return (
+                      <button
+                        type="button"
+                        key={ing.id}
+                        onClick={() => toggleIngredient(ing, currentCategory.max)}
+                        disabled={disabled}
+                        className={`rounded-2xl border-2 px-3 py-3 text-sm font-medium transition text-center ${
+                          selected
+                            ? 'bg-caramel border-caramel text-white shadow-sm'
+                            : 'bg-cream border-peach-dark text-ink hover:border-caramel/60'
+                        } ${disabled ? 'opacity-40 cursor-not-allowed' : 'active:scale-95'}`}
+                      >
+                        {ing.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {errorMsg && (
+                  <p className="text-sm text-red-600 text-center font-medium">{errorMsg}</p>
+                )}
+
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-peach-dark">
+                  <button
+                    type="button"
+                    onClick={handlePrev}
+                    className="rounded-2xl border-2 border-peach-dark bg-white px-5 py-2.5 text-sm font-medium text-cocoa hover:bg-peach transition"
+                  >
+                    {editingFromRecap ? 'Annuler' : 'Précédent'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleNextFromCategory}
+                    className="flex-1 rounded-2xl bg-caramel hover:bg-caramel-dark text-white font-display font-bold py-2.5 transition shadow-sm"
+                  >
+                    {editingFromRecap
+                      ? 'Revenir au récap'
+                      : step === availableCategories.length
+                        ? 'Voir le récap'
+                        : 'Suivant'}
+                  </button>
+                </div>
+              </>
+            );
+          })()}
+
+          {step === recapStep && (
+            <>
+              <div className="text-center space-y-2">
+                <span className="inline-block bg-peach text-cocoa font-display font-bold text-xl px-5 py-1 rounded-xl">
+                  Récapitulatif
+                </span>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg('');
+                      setEditingFromRecap(false);
+                      setStep(0);
+                    }}
+                    className="text-xs text-muted hover:text-cocoa underline underline-offset-4"
+                  >
+                    Prénom : {formatName(guestName)} (modifier)
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {availableCategories.map((cat, index) => {
+                  const chosen = ingredients
+                    .filter((i) => i.category === cat.key && selectedIds.includes(i.id))
+                    .map((i) => i.name);
 
                   return (
-                    <button
-                      type="button"
-                      key={ing.id}
-                      onClick={() => toggleIngredient(ing, currentCategory.max)}
-                      disabled={disabled}
-                      className={`rounded-2xl border-2 px-3 py-3 text-sm font-medium transition text-center ${
-                        selected
-                          ? 'bg-caramel border-caramel text-white shadow-sm'
-                          : 'bg-cream border-peach-dark text-ink hover:border-caramel/60'
-                      } ${disabled ? 'opacity-40 cursor-not-allowed' : 'active:scale-95'}`}
+                    <div
+                      key={cat.key}
+                      className="rounded-2xl bg-cream border border-peach-dark px-4 py-3 flex justify-between items-center gap-3"
                     >
-                      {ing.name}
-                    </button>
+                      <div className="min-w-0">
+                        <h2 className="font-display font-semibold text-cocoa text-sm">
+                          {cat.label}
+                        </h2>
+                        <p className="text-sm text-ink">
+                          {chosen.length > 0 ? chosen.join(', ') : 'Aucune sélection'}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => jumpToCategoryFromRecap(index)}
+                        className="rounded-xl bg-peach hover:bg-peach-dark text-cocoa px-3 py-1.5 text-xs font-semibold shrink-0 transition"
+                      >
+                        Modifier
+                      </button>
+                    </div>
                   );
                 })}
               </div>
 
-              {errorMsg && (
-                <p className="text-sm text-red-600 text-center font-medium">{errorMsg}</p>
-              )}
+              <DotDivider />
 
-              <div className="flex items-center justify-between gap-3 pt-3 border-t border-peach-dark">
-                <button
-                  type="button"
-                  onClick={handlePrev}
-                  className="rounded-2xl border-2 border-peach-dark bg-white px-5 py-2.5 text-sm font-medium text-cocoa hover:bg-peach transition"
-                >
-                  {editingFromRecap ? 'Annuler' : 'Précédent'}
-                </button>
+              <form onSubmit={handleSubmitOrder} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block font-display font-semibold text-cocoa text-sm">
+                    Allergies / notes pour le chef
+                  </label>
+                  <p className="text-xs text-muted">
+                    N’hésite pas à signaler tes allergies ou préférences ici.
+                  </p>
+                  <textarea
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Optionnel (ex: sans gluten, sans coriandre...)"
+                    rows={2}
+                    className="w-full rounded-2xl border-2 border-peach-dark bg-cream px-4 py-2.5 text-base sm:text-sm text-ink placeholder:text-muted/60 focus:border-caramel focus:outline-none"
+                  />
+                </div>
 
-                <button
-                  type="button"
-                  onClick={handleNextFromCategory}
-                  className="flex-1 rounded-2xl bg-caramel hover:bg-caramel-dark text-white font-display font-bold py-2.5 transition shadow-sm"
-                >
-                  {editingFromRecap
-                    ? 'Revenir au récap'
-                    : step === availableCategories.length
-                      ? 'Voir le récap'
-                      : 'Suivant'}
-                </button>
-              </div>
-            </>
-          );
-        })()}
+                {errorMsg && (
+                  <p className="text-sm text-red-600 text-center font-medium">{errorMsg}</p>
+                )}
 
-        {step === recapStep && (
-          <>
-            <div className="text-center space-y-2">
-              <span className="inline-block bg-peach text-cocoa font-display font-bold text-xl px-5 py-1 rounded-xl">
-                Récapitulatif
-              </span>
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg('');
-                    setEditingFromRecap(false);
-                    setStep(0);
-                  }}
-                  className="text-xs text-muted hover:text-cocoa underline underline-offset-4"
-                >
-                  Prénom : {formatName(guestName)} (modifier)
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2.5">
-              {availableCategories.map((cat, index) => {
-                const chosen = ingredients
-                  .filter((i) => i.category === cat.key && selectedIds.includes(i.id))
-                  .map((i) => i.name);
-
-                return (
-                  <div
-                    key={cat.key}
-                    className="rounded-2xl bg-cream border border-peach-dark px-4 py-3 flex justify-between items-center gap-3"
+                <div className="flex items-center justify-between gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg('');
+                      setEditingFromRecap(false);
+                      setStep(availableCategories.length);
+                    }}
+                    className="rounded-2xl border-2 border-peach-dark bg-white px-5 py-2.5 text-sm font-medium text-cocoa hover:bg-peach transition"
                   >
-                    <div className="min-w-0">
-                      <h2 className="font-display font-semibold text-cocoa text-sm">
-                        {cat.label}
-                      </h2>
-                      <p className="text-sm text-ink">
-                        {chosen.length > 0 ? chosen.join(', ') : 'Aucune sélection'}
-                      </p>
-                    </div>
+                    Précédent
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => jumpToCategoryFromRecap(index)}
-                      className="rounded-xl bg-peach hover:bg-peach-dark text-cocoa px-3 py-1.5 text-xs font-semibold shrink-0 transition"
-                    >
-                      Modifier
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            <DotDivider />
-
-            <form onSubmit={handleSubmitOrder} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="block font-display font-semibold text-cocoa text-sm">
-                  Allergies / notes pour le chef
-                </label>
-                <p className="text-xs text-muted">
-                  N’hésite pas à signaler tes allergies ou préférences ici.
-                </p>
-                <textarea
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Optionnel (ex: sans gluten, sans coriandre...)"
-                  rows={2}
-                  className="w-full rounded-2xl border-2 border-peach-dark bg-cream px-4 py-2.5 text-base sm:text-sm text-ink placeholder:text-muted/60 focus:border-caramel focus:outline-none"
-                />
-              </div>
-
-              {errorMsg && (
-                <p className="text-sm text-red-600 text-center font-medium">{errorMsg}</p>
-              )}
-
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg('');
-                    setEditingFromRecap(false);
-                    setStep(availableCategories.length);
-                  }}
-                  className="rounded-2xl border-2 border-peach-dark bg-white px-5 py-2.5 text-sm font-medium text-cocoa hover:bg-peach transition"
-                >
-                  Précédent
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="flex-1 rounded-2xl bg-caramel hover:bg-caramel-dark text-white font-display font-bold py-3 transition shadow-md disabled:opacity-50"
-                >
-                  {submitting ? 'Envoi...' : 'Valider mon bowl'}
-                </button>
-              </div>
-            </form>
-          </>
-        )}
-      </main>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex-1 rounded-2xl bg-caramel hover:bg-caramel-dark text-white font-display font-bold py-3 transition shadow-md disabled:opacity-50"
+                  >
+                    {submitting ? 'Envoi...' : 'Valider mon bowl'}
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
