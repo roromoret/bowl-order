@@ -21,7 +21,7 @@ export interface Order {
 export const CATEGORIES: { key: Category; label: string; min: number; max: number }[] = [
   { key: 'base', label: 'Base', min: 1, max: 1 },
   { key: 'proteine', label: 'Protéine', min: 1, max: 1 },
-  { key: 'topping', label: 'Toppings', min: 1, max: 4 },
+  { key: 'topping', label: 'Garnitures', min: 1, max: 4 },
   { key: 'sauce', label: 'Sauce', min: 0, max: 2 },
-  { key: 'crunch', label: 'Croustillant', min: 0, max: 2 },
+  { key: 'crunch', label: 'Graines & croquant', min: 0, max: 2 },
 ];

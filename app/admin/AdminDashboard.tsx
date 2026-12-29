@@ -8,6 +8,13 @@ import { CATEGORIES, Category, Ingredient, Order } from '@/types';
 
 type Tab = 'courses' | 'commandes' | 'menu';
 
+type CategoryLimit = {
+  min: number;
+  max: number;
+};
+
+type CategoryLimitsMap = Partial<Record<Category, CategoryLimit>>;
+
 function normalizeName(name: string): string {
   return name
     .trim()
@@ -26,12 +33,18 @@ function formatTotal(total: number, unit: string, marginPercent: number): string
   return `${rounded} ${unit}`;
 }
 
-export default function AdminDashboard() {
+type AdminDashboardProps = {
+  eventKey?: string;
+};
+
+export default function AdminDashboard({ eventKey }: AdminDashboardProps) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('courses');
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [ordersOpen, setOrdersOpen] = useState(true);
+  const [categoryLimits, setCategoryLimits] = useState<CategoryLimitsMap>({});
+  const [savingLimitKey, setSavingLimitKey] = useState<Category | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [marginPercent, setMarginPercent] = useState<number>(0);
@@ -48,18 +61,23 @@ export default function AdminDashboard() {
   const [newPortion, setNewPortion] = useState('50');
   const [newUnit, setNewUnit] = useState('g');
 
+  const homeHref = eventKey ? `/?key=${encodeURIComponent(eventKey)}` : '/';
+
   const fetchAll = async () => {
     setLoading(true);
     const [ingRes, ordRes, setRes] = await Promise.all([
       supabase.from('ingredients').select('*').order('category').order('name'),
       supabase.from('orders').select('*').order('created_at', { ascending: false }),
-      supabase.from('settings').select('orders_open').eq('id', 1).maybeSingle(),
+      supabase.from('settings').select('orders_open, category_limits').eq('id', 1).maybeSingle(),
     ]);
 
     if (ingRes.data) setIngredients(ingRes.data);
     if (ordRes.data) setOrders(ordRes.data);
     if (setRes.data !== null && setRes.data !== undefined) {
       setOrdersOpen(setRes.data.orders_open);
+      if (setRes.data.category_limits && typeof setRes.data.category_limits === 'object') {
+        setCategoryLimits(setRes.data.category_limits as CategoryLimitsMap);
+      }
     }
     setLoading(false);
   };
@@ -67,6 +85,56 @@ export default function AdminDashboard() {
   useEffect(() => {
     fetchAll();
   }, []);
+
+  const getLimitForCategory = (catKey: Category): CategoryLimit => {
+    const base = CATEGORIES.find((c) => c.key === catKey)!;
+    const custom = categoryLimits[catKey];
+    const min = custom && typeof custom.min === 'number' ? Math.max(0, custom.min) : base.min;
+    const max = custom && typeof custom.max === 'number' ? Math.max(1, custom.max) : base.max;
+    return {
+      min: Math.min(min, max),
+      max,
+    };
+  };
+
+  const updateCategoryLimit = async (
+    catKey: Category,
+    field: 'min' | 'max',
+    delta: number
+  ) => {
+    const current = getLimitForCategory(catKey);
+    let nextMin = current.min;
+    let nextMax = current.max;
+
+    if (field === 'min') {
+      nextMin = Math.max(0, Math.min(current.min + delta, current.max));
+    } else {
+      nextMax = Math.max(1, current.max + delta);
+      if (nextMin > nextMax) {
+        nextMin = nextMax;
+      }
+    }
+
+    if (nextMin === current.min && nextMax === current.max) return;
+
+    const nextLimits: CategoryLimitsMap = {
+      ...categoryLimits,
+      [catKey]: { min: nextMin, max: nextMax },
+    };
+
+    setSavingLimitKey(catKey);
+    setCategoryLimits(nextLimits);
+
+    const { error } = await supabase
+      .from('settings')
+      .update({ category_limits: nextLimits })
+      .eq('id', 1);
+
+    if (error) {
+      setCategoryLimits(categoryLimits);
+    }
+    setSavingLimitKey(null);
+  };
 
   const handleLogout = async () => {
     await fetch('/api/admin-auth', { method: 'DELETE' });
@@ -229,320 +297,452 @@ export default function AdminDashboard() {
       minute: '2-digit',
     });
 
-  if (loading) return <main className="p-8">Chargement de l’admin...</main>;
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-caramel flex items-center justify-center p-6">
+        <div className="bg-white rounded-3xl shadow-xl px-8 py-6 text-muted">
+          Chargement de l’admin...
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <main className="max-w-3xl mx-auto p-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Admin Bowl Order</h1>
-          <span className="text-sm text-gray-500">
-            {orders.length} commande(s) — {servedOrderIds.length} servie(s)
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/" className="border px-3 py-1.5 text-sm rounded">
-            ← Accueil
-          </Link>
-          <button
-            onClick={toggleOrdersOpen}
-            className={`border px-3 py-1.5 text-sm rounded font-medium ${
-              ordersOpen
-                ? 'border-green-500 text-green-400'
-                : 'border-red-500 text-red-400'
-            }`}
-          >
-            {ordersOpen ? 'Commandes ouvertes' : 'Commandes fermées'}
-          </button>
-          <button
-            onClick={handleLogout}
-            className="border px-3 py-1.5 text-sm rounded"
-          >
-            Déconnexion
-          </button>
-        </div>
-      </div>
-
-      <div className="flex gap-2 border-b pb-2">
-        {(['courses', 'commandes', 'menu'] as Tab[]).map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`px-3 py-1 border rounded capitalize ${
-              tab === t ? 'bg-black text-white' : ''
-            }`}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'courses' && (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold">Liste totale des courses</h2>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex border rounded overflow-hidden text-sm">
-                {[0, 10, 20].map((pct) => (
-                  <button
-                    key={pct}
-                    onClick={() => setMarginPercent(pct)}
-                    className={`px-2.5 py-1 ${
-                      marginPercent === pct ? 'bg-black text-white' : ''
-                    }`}
-                  >
-                    +{pct}%
-                  </button>
-                ))}
-              </div>
-
-              <button
-                onClick={handleCopyShoppingList}
-                disabled={shoppingItems.length === 0}
-                className="border px-3 py-1 text-sm rounded disabled:opacity-50"
-              >
-                {copied ? 'Copié !' : 'Copier la liste'}
-              </button>
-            </div>
+    <div className="min-h-screen bg-caramel px-4 py-8">
+      <main className="max-w-3xl mx-auto bg-white rounded-3xl shadow-xl p-6 sm:p-8 space-y-6 text-ink">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-cocoa">
+              Admin Bowl Order
+            </h1>
+            <p className="text-sm text-muted">
+              {orders.length} commande(s) — {servedOrderIds.length} réalisée(s)
+            </p>
           </div>
 
-          <p className="text-xs text-gray-500">
-            Rappel : pense à saisir les portions en poids brut / cru si tu achètes sec (ex: ~60 g de riz cru ≈ 150 g cuit).
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={homeHref}
+              className="rounded-xl border border-peach-dark bg-cream px-3 py-1.5 text-sm text-cocoa hover:bg-peach transition"
+            >
+              ← Accueil
+            </Link>
+            <button
+              onClick={toggleOrdersOpen}
+              className={`rounded-xl px-3 py-1.5 text-sm font-semibold transition border ${
+                ordersOpen
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                  : 'bg-red-50 border-red-300 text-red-700'
+              }`}
+            >
+              {ordersOpen ? 'Commandes ouvertes' : 'Commandes fermées'}
+            </button>
+            <button
+              onClick={handleLogout}
+              className="rounded-xl border border-peach-dark px-3 py-1.5 text-sm text-muted hover:text-cocoa hover:bg-cream transition"
+            >
+              Déconnexion
+            </button>
+          </div>
+        </div>
 
-          {shoppingItems.length === 0 ? (
-            <p className="text-gray-500">Aucune commande pour l’instant.</p>
-          ) : (
-            <table className="w-full border-collapse border text-left">
-              <thead>
-                <tr className="border-b bg-gray-100 text-black">
-                  <th className="p-2 border">Ingrédient</th>
-                  <th className="p-2 border">Catégorie</th>
-                  <th className="p-2 border">Nb bowls</th>
-                  <th className="p-2 border">Total (+{marginPercent}%)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shoppingItems.map(({ ing, count, total }) => (
-                  <tr key={ing.id} className="border-b">
-                    <td className="p-2 border">{ing.name}</td>
-                    <td className="p-2 border">{ing.category}</td>
-                    <td className="p-2 border">{count}</td>
-                    <td className="p-2 border font-semibold">
-                      {formatTotal(total, ing.unit, marginPercent)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
-      )}
+        <div className="flex gap-2 border-b border-peach-dark pb-3">
+          {(['courses', 'commandes', 'menu'] as Tab[]).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={`px-4 py-2 rounded-xl text-sm font-display font-semibold capitalize transition ${
+                tab === t
+                  ? 'bg-caramel text-white shadow-sm'
+                  : 'bg-peach/60 text-cocoa hover:bg-peach'
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
 
-      {tab === 'commandes' && (
-        <section className="space-y-4">
-          <h2 className="text-lg font-semibold">Recettes par invité</h2>
-          {orders.length === 0 ? (
-            <p className="text-gray-500">Aucune commande pour l’instant.</p>
-          ) : (
-            sortedOrders.map((order) => {
-              const isDuplicate = (nameCounts.get(normalizeName(order.guest_name)) || 0) > 1;
-              const isServed = servedOrderIds.includes(order.id);
+        {tab === 'courses' && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-bold text-cocoa">
+                Liste totale des courses
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex border border-peach-dark rounded-xl overflow-hidden text-sm">
+                  {[0, 10, 20].map((pct) => (
+                    <button
+                      key={pct}
+                      onClick={() => setMarginPercent(pct)}
+                      className={`px-3 py-1.5 transition ${
+                        marginPercent === pct
+                          ? 'bg-caramel text-white font-semibold'
+                          : 'bg-cream text-cocoa hover:bg-peach'
+                      }`}
+                    >
+                      +{pct}%
+                    </button>
+                  ))}
+                </div>
 
-              return (
-                <div
-                  key={order.id}
-                  className={`border p-4 rounded space-y-2 ${
-                    isDuplicate ? 'border-red-500 bg-red-950/20' : ''
-                  } ${isServed ? 'opacity-60' : ''}`}
+                <button
+                  onClick={handleCopyShoppingList}
+                  disabled={shoppingItems.length === 0}
+                  className="rounded-xl bg-peach hover:bg-peach-dark text-cocoa px-3 py-1.5 text-sm font-semibold disabled:opacity-50 transition"
                 >
-                  <div className="flex justify-between items-start gap-2">
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={isServed}
-                        onChange={() => toggleServed(order.id)}
-                        className="mt-1.5 h-4 w-4"
-                        aria-label={`Marquer ${order.guest_name} comme fait`}
-                      />
+                  {copied ? 'Copié !' : 'Copier la liste'}
+                </button>
+              </div>
+            </div>
+
+            {shoppingItems.length === 0 ? (
+              <p className="text-muted text-sm py-4">Aucune commande pour l’instant.</p>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-peach-dark">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="bg-peach text-cocoa">
+                      <th className="p-3 font-display font-semibold">Ingrédient</th>
+                      <th className="p-3 font-display font-semibold">Catégorie</th>
+                      <th className="p-3 font-display font-semibold">Nb bowls</th>
+                      <th className="p-3 font-display font-semibold">Total (+{marginPercent}%)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shoppingItems.map(({ ing, count, total }) => (
+                      <tr key={ing.id} className="border-t border-peach-dark/60 bg-cream/40">
+                        <td className="p-3 font-medium">{ing.name}</td>
+                        <td className="p-3 text-muted capitalize">{ing.category}</td>
+                        <td className="p-3">{count}</td>
+                        <td className="p-3 font-bold text-cocoa">
+                          {formatTotal(total, ing.unit, marginPercent)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'commandes' && (
+          <section className="space-y-4">
+            <h2 className="font-display text-lg font-bold text-cocoa">
+              Recettes par invité
+            </h2>
+            {orders.length === 0 ? (
+              <p className="text-muted text-sm py-4">Aucune commande pour l’instant.</p>
+            ) : (
+              sortedOrders.map((order) => {
+                const isDuplicate = (nameCounts.get(normalizeName(order.guest_name)) || 0) > 1;
+                const isServed = servedOrderIds.includes(order.id);
+
+                return (
+                  <div
+                    key={order.id}
+                    className={`rounded-2xl border-2 p-4 space-y-2 transition ${
+                      isDuplicate
+                        ? 'border-red-400 bg-red-50'
+                        : 'border-peach-dark bg-cream'
+                    } ${isServed ? 'opacity-65' : ''}`}
+                  >
+                    <div className="flex flex-wrap justify-between items-start gap-2">
                       <div>
                         <h3
-                          className={`font-bold ${isDuplicate ? 'text-red-400' : ''} ${
-                            isServed ? 'line-through' : ''
-                          }`}
+                          className={`font-display font-bold text-base ${
+                            isDuplicate ? 'text-red-700' : 'text-cocoa'
+                          } ${isServed ? 'line-through' : ''}`}
                         >
                           {order.guest_name}
                           {isDuplicate && (
-                            <span className="ml-2 text-xs font-normal border border-red-500 px-1.5 py-0.5 rounded no-underline inline-block">
+                            <span className="ml-2 text-xs font-sans font-semibold bg-red-100 text-red-700 border border-red-300 px-2 py-0.5 rounded-lg inline-block">
                               Doublon
                             </span>
                           )}
                         </h3>
-                        <p className="text-xs text-gray-500">{formatDate(order.created_at)}</p>
+                        <p className="text-xs text-muted">{formatDate(order.created_at)}</p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          onClick={() => toggleServed(order.id)}
+                          className={`rounded-xl px-3 py-1 text-xs font-semibold transition border ${
+                            isServed
+                              ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                              : 'bg-white border-peach-dark text-cocoa hover:bg-peach'
+                          }`}
+                        >
+                          {isServed ? 'Réalisée ✓' : 'Marquer réalisée'}
+                        </button>
+
+                        <button
+                          onClick={() => deleteOrder(order.id)}
+                          className="rounded-xl border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition"
+                        >
+                          Supprimer
+                        </button>
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => deleteOrder(order.id)}
-                      className="border px-2 py-1 text-sm text-red-600 rounded"
-                    >
-                      Supprimer
-                    </button>
+                    <ul className="text-sm space-y-1">
+                      {CATEGORIES.map((cat) => {
+                        const chosen = order.items
+                          .map((id) => ingMap.get(id))
+                          .filter((i): i is Ingredient => !!i && i.category === cat.key)
+                          .map((i) => i.name);
+
+                        if (chosen.length === 0) return null;
+                        return (
+                          <li key={cat.key}>
+                            <strong className="text-cocoa">{cat.label} :</strong>{' '}
+                            {chosen.join(', ')}
+                          </li>
+                        );
+                      })}
+                    </ul>
+
+                    {order.notes && (
+                      <p className="text-sm italic text-muted">Note : {order.notes}</p>
+                    )}
                   </div>
+                );
+              })
+            )}
+          </section>
+        )}
 
-                  <ul className="text-sm space-y-1 pl-7">
-                    {CATEGORIES.map((cat) => {
-                      const chosen = order.items
-                        .map((id) => ingMap.get(id))
-                        .filter((i): i is Ingredient => !!i && i.category === cat.key)
-                        .map((i) => i.name);
+        {tab === 'menu' && (
+          <section className="space-y-6">
+            <div className="rounded-2xl bg-cream border border-peach-dark p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-cocoa">
+                  Limites par catégorie (min / max)
+                </h2>
+                {savingLimitKey && (
+                  <span className="text-xs text-muted">Enregistrement...</span>
+                )}
+              </div>
 
-                      if (chosen.length === 0) return null;
-                      return (
-                        <li key={cat.key}>
-                          <strong>{cat.label} :</strong> {chosen.join(', ')}
-                        </li>
-                      );
-                    })}
-                  </ul>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {CATEGORIES.map((cat) => {
+                  const limit = getLimitForCategory(cat.key);
 
-                  {order.notes && (
-                    <p className="text-sm italic text-gray-600 pl-7">Note : {order.notes}</p>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </section>
-      )}
+                  return (
+                    <div
+                      key={cat.key}
+                      className="rounded-2xl bg-white border border-peach-dark p-3.5 space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="inline-block bg-peach text-cocoa font-display font-semibold text-sm px-3 py-0.5 rounded-lg">
+                          {cat.label}
+                        </span>
+                        <span className="text-xs text-muted">
+                          {limit.min} à {limit.max}
+                        </span>
+                      </div>
 
-      {tab === 'menu' && (
-        <section className="space-y-6">
-          <form onSubmit={addIngredient} className="border p-4 rounded space-y-3">
-            <h2 className="font-semibold">Ajouter un ingrédient</h2>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                placeholder="Nom (ex: Concombre)"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                className="border px-2 py-1 rounded flex-1"
-              />
-              <select
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value as Category)}
-                className="border px-2 py-1 rounded"
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c.key} value={c.key}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                step="0.1"
-                placeholder="Portion"
-                value={newPortion}
-                onChange={(e) => setNewPortion(e.target.value)}
-                className="border px-2 py-1 rounded w-24"
-              />
-              <input
-                type="text"
-                placeholder="Unité"
-                value={newUnit}
-                onChange={(e) => setNewUnit(e.target.value)}
-                className="border px-2 py-1 rounded w-20"
-              />
-              <button type="submit" className="border px-3 py-1 rounded bg-black text-white">
-                Ajouter
-              </button>
-            </div>
-          </form>
-
-          <div className="space-y-4">
-            {CATEGORIES.map((cat) => {
-              const items = ingredients.filter((i) => i.category === cat.key);
-              return (
-                <div key={cat.key}>
-                  <h3 className="font-semibold mb-1">{cat.label}</h3>
-                  <ul className="space-y-1">
-                    {items.map((ing) => (
-                      <li
-                        key={ing.id}
-                        className="flex flex-wrap justify-between items-center gap-2 border px-3 py-2 rounded"
-                      >
-                        {editingId === ing.id ? (
-                          <div className="flex flex-wrap items-center gap-2 w-full">
-                            <input
-                              type="text"
-                              value={editName}
-                              onChange={(e) => setEditName(e.target.value)}
-                              className="border px-2 py-1 rounded flex-1 min-w-[140px]"
-                            />
-                            <input
-                              type="number"
-                              step="0.1"
-                              value={editPortion}
-                              onChange={(e) => setEditPortion(e.target.value)}
-                              className="border px-2 py-1 rounded w-20"
-                            />
-                            <input
-                              type="text"
-                              value={editUnit}
-                              onChange={(e) => setEditUnit(e.target.value)}
-                              className="border px-2 py-1 rounded w-16"
-                            />
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <span className="block text-[11px] font-medium text-muted text-center uppercase tracking-wide">
+                            Min
+                          </span>
+                          <div className="flex items-center justify-between rounded-xl bg-cream border border-peach-dark p-1">
                             <button
-                              onClick={() => saveEdit(ing.id)}
-                              className="border px-2 py-1 text-xs rounded bg-black text-white"
+                              type="button"
+                              onClick={() => updateCategoryLimit(cat.key, 'min', -1)}
+                              disabled={limit.min <= 0}
+                              aria-label={`Diminuer le minimum pour ${cat.label}`}
+                              className="h-9 w-9 rounded-lg bg-white border border-peach-dark text-cocoa font-bold text-lg flex items-center justify-center active:scale-95 disabled:opacity-35 transition"
                             >
-                              Enregistrer
+                              −
                             </button>
+                            <span className="font-display font-bold text-base text-ink w-7 text-center">
+                              {limit.min}
+                            </span>
                             <button
-                              onClick={() => setEditingId(null)}
-                              className="border px-2 py-1 text-xs rounded"
+                              type="button"
+                              onClick={() => updateCategoryLimit(cat.key, 'min', 1)}
+                              disabled={limit.min >= limit.max}
+                              aria-label={`Augmenter le minimum pour ${cat.label}`}
+                              className="h-9 w-9 rounded-lg bg-caramel text-white font-bold text-lg flex items-center justify-center active:scale-95 disabled:opacity-35 transition"
                             >
-                              Annuler
+                              +
                             </button>
                           </div>
-                        ) : (
-                          <>
-                            <span className={!ing.is_active ? 'line-through text-gray-400' : ''}>
-                              {ing.name} ({ing.portion_size} {ing.unit})
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="block text-[11px] font-medium text-muted text-center uppercase tracking-wide">
+                            Max
+                          </span>
+                          <div className="flex items-center justify-between rounded-xl bg-cream border border-peach-dark p-1">
+                            <button
+                              type="button"
+                              onClick={() => updateCategoryLimit(cat.key, 'max', -1)}
+                              disabled={limit.max <= 1}
+                              aria-label={`Diminuer le maximum pour ${cat.label}`}
+                              className="h-9 w-9 rounded-lg bg-white border border-peach-dark text-cocoa font-bold text-lg flex items-center justify-center active:scale-95 disabled:opacity-35 transition"
+                            >
+                              −
+                            </button>
+                            <span className="font-display font-bold text-base text-ink w-7 text-center">
+                              {limit.max}
                             </span>
-                            <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => updateCategoryLimit(cat.key, 'max', 1)}
+                              aria-label={`Augmenter le maximum pour ${cat.label}`}
+                              className="h-9 w-9 rounded-lg bg-caramel text-white font-bold text-lg flex items-center justify-center active:scale-95 transition"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <form
+              onSubmit={addIngredient}
+              className="rounded-2xl bg-cream border border-peach-dark p-4 space-y-3"
+            >
+              <h2 className="font-display font-bold text-cocoa">Ajouter un ingrédient</h2>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  placeholder="Nom (ex: Concombre)"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="rounded-xl border border-peach-dark bg-white px-3 py-2 text-base sm:text-sm flex-1 min-w-[160px] focus:border-caramel focus:outline-none"
+                />
+                <select
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value as Category)}
+                  className="rounded-xl border border-peach-dark bg-white px-3 py-2 text-base sm:text-sm focus:border-caramel focus:outline-none"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  step="0.1"
+                  placeholder="Portion"
+                  value={newPortion}
+                  onChange={(e) => setNewPortion(e.target.value)}
+                  className="rounded-xl border border-peach-dark bg-white px-3 py-2 text-base sm:text-sm w-24 focus:border-caramel focus:outline-none"
+                />
+                <input
+                  type="text"
+                  placeholder="Unité"
+                  value={newUnit}
+                  onChange={(e) => setNewUnit(e.target.value)}
+                  className="rounded-xl border border-peach-dark bg-white px-3 py-2 text-base sm:text-sm w-20 focus:border-caramel focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-xl bg-caramel hover:bg-caramel-dark text-white px-4 py-2 text-sm font-display font-semibold transition"
+                >
+                  Ajouter
+                </button>
+              </div>
+            </form>
+
+            <div className="space-y-4">
+              {CATEGORIES.map((cat) => {
+                const items = ingredients.filter((i) => i.category === cat.key);
+                return (
+                  <div key={cat.key} className="space-y-2">
+                    <span className="inline-block bg-peach text-cocoa font-display font-semibold text-sm px-3 py-0.5 rounded-lg">
+                      {cat.label}
+                    </span>
+                    <ul className="space-y-1.5">
+                      {items.map((ing) => (
+                        <li
+                          key={ing.id}
+                          className="flex flex-wrap justify-between items-center gap-2 rounded-xl border border-peach-dark bg-cream/60 px-3 py-2 text-sm"
+                        >
+                          {editingId === ing.id ? (
+                            <div className="flex flex-wrap items-center gap-2 w-full">
+                              <input
+                                type="text"
+                                value={editName}
+                                onChange={(e) => setEditName(e.target.value)}
+                                className="rounded-lg border border-peach-dark bg-white px-2.5 py-1 flex-1 min-w-[140px] focus:border-caramel focus:outline-none"
+                              />
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={editPortion}
+                                onChange={(e) => setEditPortion(e.target.value)}
+                                className="rounded-lg border border-peach-dark bg-white px-2.5 py-1 w-20 focus:border-caramel focus:outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={editUnit}
+                                onChange={(e) => setEditUnit(e.target.value)}
+                                className="rounded-lg border border-peach-dark bg-white px-2.5 py-1 w-16 focus:border-caramel focus:outline-none"
+                              />
                               <button
-                                onClick={() => startEdit(ing)}
-                                className="border px-2 py-1 text-xs rounded"
+                                onClick={() => saveEdit(ing.id)}
+                                className="rounded-lg bg-caramel text-white px-3 py-1 text-xs font-semibold"
                               >
-                                Modifier
+                                Enregistrer
                               </button>
                               <button
-                                onClick={() => toggleActive(ing)}
-                                className="border px-2 py-1 text-xs rounded"
+                                onClick={() => setEditingId(null)}
+                                className="rounded-lg border border-peach-dark bg-white px-3 py-1 text-xs text-cocoa"
                               >
-                                {ing.is_active ? 'Masquer' : 'Activer'}
-                              </button>
-                              <button
-                                onClick={() => deleteIngredient(ing.id)}
-                                className="border px-2 py-1 text-xs text-red-600 rounded"
-                              >
-                                Supprimer
+                                Annuler
                               </button>
                             </div>
-                          </>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-    </main>
+                          ) : (
+                            <>
+                              <span
+                                className={
+                                  !ing.is_active ? 'line-through text-muted' : 'font-medium'
+                                }
+                              >
+                                {ing.name} ({ing.portion_size} {ing.unit})
+                              </span>
+                              <div className="flex gap-1.5">
+                                <button
+                                  onClick={() => startEdit(ing)}
+                                  className="rounded-lg bg-peach hover:bg-peach-dark text-cocoa px-2.5 py-1 text-xs font-medium transition"
+                                >
+                                  Modifier
+                                </button>
+                                <button
+                                  onClick={() => toggleActive(ing)}
+                                  className="rounded-lg border border-peach-dark bg-white hover:bg-cream text-cocoa px-2.5 py-1 text-xs transition"
+                                >
+                                  {ing.is_active ? 'Masquer' : 'Activer'}
+                                </button>
+                                <button
+                                  onClick={() => deleteIngredient(ing.id)}
+                                  className="rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 px-2.5 py-1 text-xs transition"
+                                >
+                                  Supprimer
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
   );
 }
