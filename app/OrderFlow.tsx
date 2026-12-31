@@ -368,7 +368,6 @@ export default function OrderFlow({ eventKey }: OrderFlowProps) {
                     type="text"
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
-                    placeholder="Ex: Lucas"
                     spellCheck={false}
                     autoCorrect="off"
                     autoCapitalize="words"
